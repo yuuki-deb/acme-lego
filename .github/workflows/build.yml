@@ -75,7 +75,7 @@ jobs:
           docker build --build-arg GO_SERIES="$go_series" --build-arg VERSION="$TAG" \
             --build-arg REVISION="$REVISION" --build-arg SOURCE_DATE_EPOCH="$epoch" \
             --output type=local,dest=out .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb-${{ matrix.arch }}
           path: out/*.deb
@@ -87,7 +87,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: deb-*
           merge-multiple: true
@@ -145,7 +145,7 @@ jobs:
           '
       - name: Include repository homepage
         run: install -m 0644 pages/index.html site/index.html
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
@@ -160,4 +160,4 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - id: pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
