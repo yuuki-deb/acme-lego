@@ -1,0 +1,163 @@
+name: Build and publish lego for Debian 13
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream stable tag (leave empty for latest stable v5)
+        type: string
+        required: false
+      revision:
+        description: Debian revision (increment to rebuild the same upstream tag)
+        type: string
+        default: '1'
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: lego-apt-publication
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+      deb_version: ${{ steps.version.outputs.deb_version }}
+    steps:
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAG" ]]; then
+            TAG=$(gh api --paginate repos/go-acme/lego/releases --jq '.[] | select(.prerelease == false and .draft == false) | .tag_name' |
+              grep -Ex 'v5\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          fi
+          [[ "$TAG" =~ ^v5\.[0-9]+\.[0-9]+$ && "$REVISION" =~ ^[1-9][0-9]*$ ]]
+          commit=$(gh api "repos/go-acme/lego/commits/$TAG" --jq .sha)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "deb_version=${TAG#v}-$REVISION" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: go-acme/lego
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: upstream
+          persist-credentials: false
+      - name: Build and install-test inside Debian 13
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          go_series=$(awk '/^go / {split($2,v,"."); print v[1]"."v[2]}' upstream/go.mod)
+          epoch=$(git -C upstream show -s --format=%ct)
+          docker build --build-arg GO_SERIES="$go_series" --build-arg VERSION="$TAG" \
+            --build-arg REVISION="$REVISION" --build-arg SOURCE_DATE_EPOCH="$epoch" \
+            --output type=local,dest=out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: out/*.deb
+          if-no-files-found: error
+
+  archive:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          merge-multiple: true
+          path: out
+      - name: Preserve published bytes across retries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.resolve.outputs.deb_version }}
+          UPSTREAM: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          release="deb-$VERSION"
+          if ! gh release view "$release" >/dev/null 2>&1; then
+            gh release create "$release" --draft --target "$GITHUB_SHA" --title "lego $VERSION" \
+              --notes "Debian 13 amd64/arm64. Upstream commit: $UPSTREAM"
+          fi
+          if [[ $(gh release view "$release" --json isDraft --jq .isDraft) == true ]]; then
+            gh release upload "$release" "out/lego_${VERSION}_amd64.deb" "out/lego_${VERSION}_arm64.deb" --clobber
+            gh release edit "$release" --notes "Debian 13 amd64/arm64. Upstream commit: $UPSTREAM" --draft=false
+          fi
+
+  index:
+    needs: archive
+    runs-on: ubuntu-24.04
+    environment: apt-signing
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare repository tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils dpkg-dev
+      - name: Assemble repository from saved releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/index.sh
+      - name: Sign and verify APT metadata
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          APT_PRIMARY_FINGERPRINT: ${{ vars.APT_PRIMARY_FINGERPRINT }}
+        run: bash scripts/sign.sh
+      - name: Verify APT selects and installs the signed package
+        run: |
+          docker run --rm -v "$PWD/site:/archive:ro" debian:13 bash -euc '
+            install -m 0644 /archive/archive-key.asc /etc/apt/keyrings/lego-deb.asc
+            echo "deb [signed-by=/etc/apt/keyrings/lego-deb.asc] file:/archive trixie main" > /etc/apt/sources.list.d/lego.list
+            apt-get update --error-on=any
+            candidate=$(ls /archive/pool/main/l/lego/*_amd64.deb | sort -V | tail -1)
+            expected=$(dpkg-deb -f "$candidate" Version)
+            apt-get install -y --no-install-recommends lego
+            test "$(dpkg-query -W -f="\${Version}" lego)" = "$expected"
+            /usr/bin/lego --version
+          '
+      - name: Include repository homepage
+        run: install -m 0644 pages/index.html site/index.html
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: index
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

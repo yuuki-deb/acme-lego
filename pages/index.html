@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Verify the repository signing key and install the lego ACME client on Debian 13 using APT.">
+  <title>lego APT repository for Debian 13</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #192522;
+      --muted: #51625b;
+      --green: #146349;
+      --line: #cdd6cf;
+      font: 16px/1.65 Inter, system-ui, sans-serif;
+      color: var(--ink);
+      background: #f6f7f2;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header, main, footer { width: min(1060px, 92%); margin: auto; }
+    header, footer, .code-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    header, footer { padding: 1rem 0; border-bottom: 1px solid var(--line); }
+    header strong, code, pre, .fingerprint { font-family: "IBM Plex Mono", Consolas, monospace; }
+    a { color: var(--green); text-underline-offset: .22em; }
+    a:focus-visible, button:focus-visible { outline: 3px solid #d48c30; outline-offset: 3px; }
+    .intro { display: grid; grid-template-columns: 1.2fr 1fr; gap: 3rem; align-items: center; padding: 3.5rem 0; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2.5rem, 6vw, 4rem); line-height: 1.12; letter-spacing: -.045em; }
+    h1 + p { margin-top: 1rem; }
+    h2 { font-size: 1.3rem; }
+    p { color: var(--muted); }
+    aside { background: #e7eee5; padding: 1.5rem; border-left: 3px solid var(--green); }
+    aside p { font-size: .86rem; }
+    .fingerprint { margin: .5rem 0 1rem; color: var(--ink); line-height: 1.6; letter-spacing: .04em; }
+    aside a { display: inline-block; margin-right: 1rem; font-weight: 600; }
+    section { border-top: 1px solid var(--line); padding: 1.75rem 0; }
+    section > p { margin: .4rem 0 1rem; }
+    .code { background: #1a2722; color: #eef5ec; border-radius: .5rem; overflow: hidden; }
+    .code-head { min-height: 2.6rem; padding: .25rem 1.1rem; border-bottom: 1px solid #3e5047; color: #bfcec3; font-size: .85rem; }
+    button { background: transparent; color: inherit; border: 1px solid #728778; border-radius: .25rem; padding: .15rem .65rem; cursor: pointer; font: inherit; }
+    button:hover { background: #304439; }
+    pre { margin: 0; padding: 1rem 1.1rem; overflow-x: auto; font-size: .88rem; line-height: 1.65; tab-size: 2; }
+    footer { border-top: 1px solid var(--line); border-bottom: 0; justify-content: flex-start; font-size: .9rem; }
+    @media (max-width: 720px) {
+      .intro { grid-template-columns: 1fr; gap: 1.25rem; padding: 2rem 0; }
+      aside { padding: 1rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>yuuki-deb / acme-lego</strong>
+    <a href="https://github.com/yuuki-deb/acme-lego">GitHub repository</a>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <h1>lego APT repository</h1>
+        <p>Install the lego ACME client on Debian 13 (trixie). Packages for amd64 and arm64 include support for Cloudflare DNS challenges.</p>
+      </div>
+      <aside aria-label="Repository signing key">
+        <p>OpenPGP primary key fingerprint</p>
+        <div class="fingerprint">7CDA 288E 90AD 676A 6D24 C44A E5B1 E0E1 DD7D B084</div>
+        <a href="archive-key.asc" download="lego-deb.asc">Download public key (.asc)</a>
+        <a href="https://github.com/yuuki-deb/acme-lego/blob/main/acme-lego_Debian_Archive_0xE5B1E0E1DD7DB084_public.asc">View key on GitHub</a>
+      </aside>
+    </div>
+    <section>
+      <h2>Add the repository and install lego</h2>
+      <p>Run this block as root on Debian 13 with <code>curl</code>, <code>gpg</code>, and <code>ca-certificates</code> installed. It checks the signing key fingerprint before adding the repository.</p>
+      <div class="code">
+        <div class="code-head"><span>First-time setup</span><button type="button" hidden>Copy commands</button></div>
+        <pre><code>(
+  set -eu
+  repo=https://yuuki-deb.github.io/acme-lego
+  expected=7CDA288E90AD676A6D24C44AE5B1E0E1DD7DB084
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL "$repo/archive-key.asc" -o "$key"
+  info=$(gpg --batch --with-colons --show-keys "$key")
+  actual=$(printf '%s\n' "$info" | awk -F: '$1=="pub"{p=1} p &amp;&amp; $1=="fpr"{print $10; p=0}')
+  if [ "$actual" != "$expected" ]; then
+    echo 'Signing key fingerprint mismatch. Installation stopped.' &gt;&amp;2
+    exit 1
+  fi
+  install -D -m 0644 "$key" /etc/apt/keyrings/lego-deb.asc
+
+  cat &gt; /etc/apt/sources.list.d/lego-deb.sources &lt;&lt;EOF
+Types: deb
+URIs: $repo
+Suites: trixie
+Components: main
+Signed-By: /etc/apt/keyrings/lego-deb.asc
+EOF
+  apt-get update --error-on=any
+  apt-get install lego
+  /usr/bin/lego --version
+)</code></pre>
+      </div>
+    </section>
+    <section>
+      <h2>Upgrade lego</h2>
+      <p>APT upgrades lego alongside your other packages when a new version is available.</p>
+      <div class="code">
+        <div class="code-head"><span>System upgrade</span><button type="button" hidden>Copy commands</button></div>
+        <pre><code>apt update &amp;&amp; apt upgrade</code></pre>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="https://github.com/yuuki-deb/acme-lego/releases">Package releases</a>
+    <a href="https://go-acme.github.io/lego/">lego documentation</a>
+  </footer>
+  <script>
+    if (navigator.clipboard) {
+      for (const block of document.querySelectorAll('.code')) {
+        const button = block.querySelector('button');
+        button.hidden = false;
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(block.querySelector('code').textContent);
+            button.textContent = 'Copied';
+          } catch {
+            button.textContent = 'Select and copy manually';
+          }
+          setTimeout(() => { button.textContent = 'Copy commands'; }, 2200);
+        });
+      }
+    }
+  </script>
+</body>
+</html>
