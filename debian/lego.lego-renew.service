@@ -1,0 +1,9 @@
+[Unit]
+Description=Check and renew ACME certificates with lego
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/lego/lego.yml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lego --config /etc/lego/lego.yml

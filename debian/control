@@ -1,0 +1,11 @@
+Source: lego
+Section: net
+Priority: optional
+Maintainer: lego-deb maintainers <noreply@github.com>
+Build-Depends: debhelper-compat (= 13)
+Homepage: https://github.com/go-acme/lego
+
+Package: lego
+Architecture: any
+Depends: ca-certificates, ${misc:Depends}
+Description: ACME client with upstream DNS providers

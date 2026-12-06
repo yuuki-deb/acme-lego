@@ -1,4 +1,6 @@
 *
+!debian/
+!debian/**
 !upstream/
 !upstream/**
 upstream/.git
